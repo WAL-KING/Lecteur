@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Lecteur vidéo</title>
+<style>
+  :root {
+    --bg: #0b0d10;
+    --panel: #14171c;
+    --accent: #ff5a3c;
+    --text: #e8e6e1;
+    --muted: #8b9099;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100%;
+  }
+  .wrap {
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 0 0 32px;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 16px 16px 12px;
+  }
+  .dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+  }
+  header h1 {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin: 0;
+  }
+  .player {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #000;
+    overflow: hidden;
+  }
+  .player video, .player iframe {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    border: 0;
+    background: #000;
+  }
+  .fallback {
+    display: none;
+    position: absolute;
+    inset: 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 24px;
+    text-align: center;
+    background: var(--panel);
+    z-index: 2;
+  }
+  .fallback.show { display: flex; }
+  .fallback p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.5;
+    max-width: 320px;
+  }
+  .fallback a {
+    display: inline-block;
+    padding: 12px 22px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #1a0a04;
+    font-weight: 700;
+    font-size: 14px;
+    text-decoration: none;
+  }
+  .pip-overlay-btn {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 3;
+    width: 38px;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 8px;
+    background: rgba(11, 13, 16, 0.55);
+    backdrop-filter: blur(4px);
+    color: var(--text);
+    cursor: pointer;
+    transition: background 0.15s ease, opacity 0.15s ease;
+  }
+  .pip-overlay-btn svg { width: 19px; height: 19px; }
+  .pip-overlay-btn:hover { background: rgba(11, 13, 16, 0.8); }
+  .pip-overlay-btn:active { background: rgba(255, 90, 60, 0.35); }
+  .pip-overlay-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+  .buffering {
+    display: none;
+    position: absolute;
+    inset: 0;
+    align-items: center;
+    justify-content: center;
+    z-index: 1;
+    pointer-events: none;
+    background: rgba(0,0,0,0.15);
+  }
+  .buffering.show { display: flex; }
+  .buffering .spinner {
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    border: 3px solid rgba(255,255,255,0.18);
+    border-top-color: var(--accent);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .meta {
+    padding: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+  }
+  .meta .id {
+    font-size: 12px;
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+    padding: 12px 16px 0;
+    flex-wrap: wrap;
+  }
+  button.act, a.act {
+    appearance: none;
+    border: 1px solid rgba(255,255,255,0.12);
+    background: var(--panel);
+    color: var(--text);
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 13px;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  button.act:active, a.act:active { background: #1e2229; }
+  .note {
+    padding: 14px 16px 0;
+    font-size: 12.5px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .note code {
+    background: rgba(255,255,255,0.06);
+    padding: 1px 5px;
+    border-radius: 4px;
+    word-break: break-all;
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="dot"></div>
+      <h1>Lecteur vidéo</h1>
+    </header>
+
+    <div class="player" id="player">
+      <video id="video" controls playsinline></video>
+      <iframe
+        id="embedFrame"
+        allow="autoplay; fullscreen; encrypted-media"
+        allowfullscreen
+        loading="lazy"
+        referrerpolicy="no-referrer-when-downgrade"
+        style="display:none;">
+      </iframe>
+      <div class="fallback" id="fallback">
+        <p>Le lien direct (m3u8) ne se charge pas — bascule sur l'iframe Vidmoly :</p>
+        <a class="act" id="embedLink" href="#" target="_blank" rel="noopener">Ouvrir sur Vidmoly</a>
+      </div>
+      <button class="pip-overlay-btn" id="pipBtn" title="Mode PiP (fenêtre flottante)" aria-label="Mode Picture-in-Picture">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+          <rect x="12" y="12" width="8" height="6" rx="1" fill="currentColor" stroke="none"></rect>
+        </svg>
+      </button>
+      <div class="buffering" id="buffering"><div class="spinner"></div></div>
+    </div>
+
+    <div class="meta">
+      <span class="id" id="titleLabel">—</span>
+      <span class="id">Vidmoly</span>
+    </div>
+
+    <div class="actions">
+      <button class="act" id="sourceBtn">Source : Direct ⇄ Vidmoly</button>
+      <button class="act" id="reloadBtn">Recharger</button>
+      <a class="act" id="openTabLink" href="#" target="_blank" rel="noopener">Ouvrir dans un nouvel onglet</a>
+      <button class="act" id="fsBtn">Plein écran</button>
+    </div>
+
+    <p class="note">
+      Le lien m3u8 est signé et expire après quelques heures (~12h) — il faudra régénérer un nouveau lien avec <code>find_vidmoly.py</code> si la vidéo ne charge plus après un moment. Le décodage se fait dans un thread séparé (pas de blocage de la page), et un <b>watchdog anti-gel</b> surveille le flux direct : si l'image se fige plus de ~12s sans erreur détectée, il relance automatiquement à la bonne position, puis recrée le lecteur si besoin.
+    </p>
+    <p class="note">
+      Le lecteur démarre désormais sur <b>Vidmoly (iframe)</b> par défaut, comme le fait anime-sama : la page est chargée directement depuis le domaine de l'hébergeur, donc pas de bridage anti-hotlink et pas de blocages réguliers. Le flux direct (m3u8) reste disponible via le bouton <b>Source</b> ou en double-cliquant sur la vidéo, mais peut être bridé par l'hébergeur car la page n'est pas servie depuis son domaine.
+    </p>
+    <p class="note">
+      Le petit bouton en haut à droite du lecteur ouvre le <b>mode PiP</b> (fenêtre flottante) : sur PC elle reste visible même en changeant d'onglet ou d'application, et sur mobile (Chrome Android / Safari iOS) elle continue même en quittant le navigateur ou en verrouillant l'écran. Le PiP n'est disponible que sur le flux direct (pas sur le lecteur Vidmoly en iframe), et nécessite que la vidéo ait démarré son chargement.
+    </p>
+  </div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.13/hls.min.js"></script>
+<script>
+  // ── À REMPLIR à chaque nouvel épisode (sortie de find_vidmoly.py) ──
+  const TITLE     = "Dandadan — Saison 1, Épisode 1 (VOSTFR)";
+  const M3U8_URL  = "https://box-1567-rs.vmeas.cloud/hls2/02/01326/0x54f3jyrbvp_,n,l,.urlset/master.m3u8?t=UP4xGAKRbq3_woIJYdXDQdsNMnZBeRtwwnT_gxYp-P8=&s=1784500015&e=43200&v=&srv=s1&i=0.4&sp=0&asn=37577";
+  const EMBED_URL = "https://vidmoly.to/embed-0x54f3jyrbvp.html";
+  // ─────────────────────────────────────────────────────────────────
+
+  const video      = document.getElementById('video');
+  const frame      = document.getElementById('embedFrame');
+  const fallback   = document.getElementById('fallback');
+  const player     = document.getElementById('player');
+  const sourceBtn  = document.getElementById('sourceBtn');
+  let currentSource = 'iframe'; // 'direct' | 'iframe' — Vidmoly par défaut (comme anime-sama), pas de bridage anti-hotlink
+  sourceBtn.textContent = 'Source : Vidmoly (passer en direct)';
+
+  function showEmbed() {
+    destroyHls();
+    currentSource = 'iframe';
+    frame.src = EMBED_URL;
+    frame.style.display = '';
+    video.style.display = 'none';
+    fallback.classList.remove('show');
+    hideBuffering();
+    sourceBtn.textContent = 'Source : Vidmoly (passer en direct)';
+    updatePipAvailability();
+  }
+
+  function showDirect() {
+    currentSource = 'direct';
+    frame.style.display = 'none';
+    frame.src = '';
+    sourceBtn.textContent = 'Source : Direct (passer sur Vidmoly)';
+    loadM3u8();
+  }
+
+  sourceBtn.addEventListener('click', () => {
+    if (currentSource === 'direct') showEmbed();
+    else showDirect();
+  });
+
+  const reloadBtn  = document.getElementById('reloadBtn');
+  const fsBtn      = document.getElementById('fsBtn');
+  const embedLink  = document.getElementById('embedLink');
+  const openTab    = document.getElementById('openTabLink');
+  const titleLabel = document.getElementById('titleLabel');
+  const buffering  = document.getElementById('buffering');
+
+  titleLabel.textContent = TITLE;
+  embedLink.href  = EMBED_URL;
+  openTab.href    = EMBED_URL;
+
+  let hls = null;
+  let networkRetries = 0;
+  let mediaRetries = 0;
+  const MAX_RETRIES = 4;
+
+  // ── Watchdog anti-gel ──
+  // hls.js ne détecte pas toujours un blocage silencieux (currentTime figé
+  // sans événement "waiting"/erreur fatale). On surveille nous-mêmes la
+  // progression et on force une reprise si rien n'avance pendant ~12s.
+  let lastCurrentTime = -1;
+  let stalledTicks = 0;
+  let recovering = false;
+  const STALL_CHECK_MS = 3000;
+  const STALL_TICKS_BEFORE_RECOVER = 2; // 2 x 3s = 6s de gel avant action
+  let freezeRecoveryFails = 0;
+  const MAX_FREEZE_RECOVERIES = 2; // au-delà, on bascule automatiquement sur Vidmoly
+
+  function watchdogTick() {
+    if (currentSource !== 'direct' || !hls || !video || video.paused || video.ended || fallback.classList.contains('show')) {
+      stalledTicks = 0;
+      lastCurrentTime = video ? video.currentTime : -1;
+      return;
+    }
+    const progressed = Math.abs(video.currentTime - lastCurrentTime) > 0.05;
+    if (progressed) {
+      stalledTicks = 0;
+      recovering = false;
+      freezeRecoveryFails = 0;
+      hideBuffering();
+    } else {
+      stalledTicks++;
+      showBuffering();
+      if (stalledTicks >= STALL_TICKS_BEFORE_RECOVER && !recovering) {
+        recovering = true;
+        stalledTicks = 0;
+        recoverFromFreeze();
+      }
+    }
+    lastCurrentTime = video.currentTime;
+  }
+
+  function recoverFromFreeze() {
+    if (!hls) return;
+
+    // Si le flux direct re-gèle plusieurs fois de suite malgré les tentatives
+    // de reprise, c'est probablement le bridage anti-hotlink de l'hébergeur
+    // (voir note dans la page) : plutôt que de boucler indéfiniment, on
+    // bascule automatiquement sur le lecteur Vidmoly (iframe) qui n'a pas
+    // cette limitation.
+    freezeRecoveryFails++;
+    if (freezeRecoveryFails > MAX_FREEZE_RECOVERIES) {
+      freezeRecoveryFails = 0;
+      recovering = false;
+      showEmbed();
+      return;
+    }
+
+    const resumeAt = video.currentTime;
+    try {
+      // 1) Tentative légère : relancer le chargement des fragments à la position actuelle
+      hls.startLoad(resumeAt);
+      // 2) Petit "coup de pouce" du lecteur, utile si le buffer contient déjà les données
+      //    mais que la lecture ne repart pas d'elle-même
+      video.currentTime = resumeAt + 0.05;
+      video.play().catch(() => {});
+    } catch (err) {
+      console.warn('Récupération après gel impossible, tentative de re-création du flux :', err);
+      loadM3u8();
+      return;
+    }
+    // Si après un court délai ça n'a toujours pas repris, on recrée le flux HLS proprement
+    setTimeout(() => {
+      if (Math.abs(video.currentTime - resumeAt) < 0.05 && !video.paused) {
+        const pos = video.currentTime;
+        destroyHls();
+        loadM3u8ResumingAt(pos);
+      }
+      recovering = false;
+    }, 5000);
+  }
+
+  setInterval(watchdogTick, STALL_CHECK_MS);
+
+  function showFallback() {
+    video.style.display = 'none';
+    frame.style.display = 'none';
+    buffering.classList.remove('show');
+    fallback.classList.add('show');
+  }
+
+  function showBuffering() { buffering.classList.add('show'); }
+  function hideBuffering() { buffering.classList.remove('show'); }
+
+  function destroyHls() {
+    if (hls) {
+      hls.destroy();
+      hls = null;
+    }
+  }
+
+  function loadM3u8(resumeAt) {
+    fallback.classList.remove('show');
+    video.style.display = '';
+    frame.style.display = 'none';
+    networkRetries = 0;
+    mediaRetries = 0;
+    stalledTicks = 0;
+    freezeRecoveryFails = 0;
+    lastCurrentTime = -1;
+    destroyHls();
+
+    if (resumeAt) {
+      const seekOnce = () => { video.currentTime = resumeAt; };
+      video.addEventListener('loadedmetadata', seekOnce, { once: true });
+    }
+
+    if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      // Safari : lecture native du HLS
+      video.src = M3U8_URL;
+      video.addEventListener('error', showFallback, { once: true });
+    } else if (window.Hls && Hls.isSupported()) {
+      hls = new Hls({
+        // Décodage/démuxage dans un worker séparé : évite que le flux vidéo
+        // bloque le thread principal (souvent la vraie cause des "lags/gels").
+        enableWorker: true,
+        // Buffers raisonnables : assez pour absorber les micro-coupures,
+        // sans gonfler la mémoire (une mémoire trop chargée = gel total sur mobile).
+        maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        backBufferLength: 30,
+        maxBufferHole: 0.5,
+        highBufferWatchdogPeriod: 2,
+        nudgeMaxRetry: 8,
+        // Adapte automatiquement la qualité à la taille du lecteur (moins de débit gaspillé)
+        capLevelToPlayerSize: true,
+        // Tolère mieux les latences de segments avant de déclarer une erreur
+        fragLoadingMaxRetry: 6,
+        fragLoadingRetryDelay: 1000,
+        fragLoadingMaxRetryTimeout: 20000,
+        manifestLoadingMaxRetry: 4,
+        manifestLoadingRetryDelay: 1000,
+        levelLoadingMaxRetry: 6,
+        levelLoadingRetryDelay: 1000,
+      });
+
+      hls.loadSource(M3U8_URL);
+      hls.attachMedia(video);
+
+      hls.on(Hls.Events.ERROR, (event, data) => {
+        if (!data.fatal) {
+          // Erreurs mineures (segment en retard, etc.) : hls.js gère seul dans la plupart des cas
+          return;
+        }
+        switch (data.type) {
+          case Hls.ErrorTypes.NETWORK_ERROR:
+            networkRetries++;
+            if (networkRetries <= MAX_RETRIES) {
+              showBuffering();
+              hls.startLoad();
+            } else {
+              showFallback();
+            }
+            break;
+          case Hls.ErrorTypes.MEDIA_ERROR:
+            mediaRetries++;
+            if (mediaRetries <= MAX_RETRIES) {
+              showBuffering();
+              hls.recoverMediaError();
+            } else {
+              showFallback();
+            }
+            break;
+          default:
+            showFallback();
+            break;
+        }
+      });
+    } else {
+      // Ni HLS natif ni hls.js dispo → repli direct sur l'iframe
+      showFallback();
+    }
+  }
+
+  function loadM3u8ResumingAt(pos) {
+    loadM3u8(pos);
+    video.play().catch(() => {});
+  }
+
+  showEmbed();
+
+  // Indicateur visuel pendant les phases de mise en buffer (évite l'impression de blocage)
+  video.addEventListener('waiting', showBuffering);
+  video.addEventListener('stalled', showBuffering);
+  video.addEventListener('playing', hideBuffering);
+  video.addEventListener('canplay', hideBuffering);
+  video.addEventListener('seeked', hideBuffering);
+
+  reloadBtn.addEventListener('click', () => {
+    fallback.classList.remove('show');
+    recovering = false;
+    if (currentSource === 'iframe') {
+      frame.src = EMBED_URL; // force le rechargement de l'iframe
+    } else {
+      loadM3u8();
+    }
+  });
+
+  fsBtn.addEventListener('click', () => {
+    if (player.requestFullscreen) player.requestFullscreen();
+    else if (player.webkitRequestFullscreen) player.webkitRequestFullscreen();
+  });
+
+  // ── Picture-in-Picture ──
+  // Desktop (Chrome/Edge/Firefox) : Document Picture-in-Picture API / API standard.
+  // iOS Safari : mode de présentation natif "picture-in-picture" du <video>,
+  // qui reste actif même si on quitte Safari (autre app, écran verrouillé).
+  const pipBtn = document.getElementById('pipBtn');
+
+  function iosPiPSupported() {
+    return typeof video.webkitSupportsPresentationMode === 'function'
+      && video.webkitSupportsPresentationMode('picture-in-picture');
+  }
+
+  function updatePipAvailability() {
+    const usingIframe = frame.style.display !== 'none' && frame.src;
+    const standardSupported = document.pictureInPictureEnabled && !video.disablePictureInPicture;
+    const supported = !usingIframe && (standardSupported || iosPiPSupported());
+    pipBtn.disabled = !supported;
+    pipBtn.style.opacity = supported ? '1' : '0.4';
+    pipBtn.style.cursor = supported ? 'pointer' : 'not-allowed';
+  }
+
+  async function togglePiP() {
+    try {
+      // iOS Safari : mode de présentation natif du lecteur vidéo
+      if (iosPiPSupported()) {
+        const current = video.webkitPresentationMode;
+        video.webkitSetPresentationMode(
+          current === 'picture-in-picture' ? 'inline' : 'picture-in-picture'
+        );
+        return;
+      }
+
+      // Navigateurs standards (Chrome, Edge, Firefox…)
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else if (document.pictureInPictureEnabled && !video.disablePictureInPicture) {
+        if (video.readyState < 1) {
+          await new Promise((resolve) => {
+            video.addEventListener('loadedmetadata', resolve, { once: true });
+          });
+        }
+        await video.requestPictureInPicture();
+      }
+    } catch (err) {
+      console.warn('PiP indisponible :', err);
+    }
+  }
+
+  pipBtn.addEventListener('click', togglePiP);
+
+  video.addEventListener('loadedmetadata', updatePipAvailability);
+  video.addEventListener('webkitpresentationmodechanged', updatePipAvailability);
+  document.addEventListener('DOMContentLoaded', updatePipAvailability);
+  updatePipAvailability();
+
+  // Ré-évalue la dispo du PiP à chaque changement d'affichage vidéo/iframe
+  const playerObserver = new MutationObserver(updatePipAvailability);
+  playerObserver.observe(video, { attributes: true, attributeFilter: ['style'] });
+  playerObserver.observe(frame, { attributes: true, attributeFilter: ['style', 'src'] });
+
+  // Double-clic pour forcer manuellement le repli iframe si l'image reste noire
+  player.addEventListener('dblclick', () => {
+    if (currentSource !== 'iframe') showEmbed();
+    else showDirect();
+  });
+</script>
+</body>
+</html>
